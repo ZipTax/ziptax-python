@@ -302,7 +302,20 @@ class TestCreateMerchant:
     def test_self_managed_serialization(
         self, mock_http_client, mock_config, merchant_mutation_response
     ):
-        """merchant_type serializes to the snake_case API field."""
+        """merchant_type serializes to the snake_case API field.
+
+        This one field is snake_case while every sibling is camelCase, so it
+        reads like an oversight and invites a "fix" to merchantType. It is
+        not: POST /merchant/create declares merchant_type in the published
+        OpenAPI spec, and CreateMerchantRequest in the API source tags it
+        `json:"merchant_type"`.
+
+        The consequence of getting this wrong is silent. An unrecognized key
+        leaves the field empty, and normalizeMerchantType("") returns
+        MerchantTypeTaxCloud with ok=true, so a caller asking for a
+        self-managed merchant would get a TaxCloud merchant plus an invite
+        flow, with no error anywhere. Hence the negative assertion below.
+        """
         mock_http_client.post.return_value = merchant_mutation_response
         functions = Functions(mock_http_client, mock_config)
 
@@ -320,6 +333,7 @@ class TestCreateMerchant:
         assert body["contactEmail"] == "ops@acme.example"
         assert body["referenceId"] == "acct-1042"
         assert body["merchant_type"] == "self-managed"
+        assert "merchantType" not in body
 
     def test_empty_name_rejected(self):
         """An empty merchant name fails model validation."""
