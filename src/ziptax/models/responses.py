@@ -86,6 +86,40 @@ class V60Service(BaseModel):
     description: str = Field(..., description="Service description")
 
 
+class V60ShippingExtended(BaseModel):
+    """Detailed shipping taxability rule.
+
+    Returned only when ``shipping_extended=True`` is passed on the request.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    rule: str = Field(
+        ...,
+        description=(
+            "General shipping-taxability rule for the state: EXEMPT, "
+            "EXEMPT_WHEN_SEPARATELY_STATED, ITEM_SPECIFIC, CONDITIONAL, or TAXABLE"
+        ),
+    )
+    exempt_when_separately_stated: str = Field(
+        ...,
+        alias="exemptWhenSeparatelyStated",
+        description=(
+            "Whether shipping is exempt when separately stated on the invoice, "
+            "as the string 'true' or 'false'"
+        ),
+    )
+    description: str = Field(
+        ..., description="Human-readable description of the shipping rule"
+    )
+    state_code: str = Field(
+        ..., alias="stateCode", description="Two-letter state code the rule applies to"
+    )
+    state_name: str = Field(
+        ..., alias="stateName", description="Full state name the rule applies to"
+    )
+
+
 class V60Shipping(BaseModel):
     """Shipping taxability information."""
 
@@ -96,6 +130,14 @@ class V60Shipping(BaseModel):
     )
     taxable: str = Field(..., description="Taxability indicator")
     description: str = Field(..., description="Shipping description")
+    shipping_extended: Optional[V60ShippingExtended] = Field(
+        None,
+        alias="shippingExtended",
+        description=(
+            "Detailed shipping rule. Present only when the request set "
+            "shipping_extended=True"
+        ),
+    )
 
 
 class V60SourcingRules(BaseModel):
@@ -134,6 +176,38 @@ class V60TaxSummary(BaseModel):
     )
 
 
+class V60AddressComponents(BaseModel):
+    """Geocoded address broken into parts.
+
+    Returned only when ``address_detail_extended=True`` is passed on the
+    request.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    country_code: str = Field(
+        ...,
+        alias="countryCode",
+        description="ISO-3 country code of the geocoded location (e.g. USA, CAN)",
+    )
+    country_name: str = Field(..., alias="countryName", description="Full country name")
+    state_code: str = Field(
+        ..., alias="stateCode", description="State or province code (e.g. CA, ON)"
+    )
+    state: str = Field(..., description="Full state or province name")
+    county: str = Field(..., description="County name, when available")
+    city: str = Field(..., description="City name")
+    street: str = Field(..., description="Street name")
+    postal_code: str = Field(
+        ...,
+        alias="postalCode",
+        description="Full postal code (ZIP+4 for US addresses when available)",
+    )
+    house_number: str = Field(
+        ..., alias="houseNumber", description="House/street number, when available"
+    )
+
+
 class V60AddressDetail(BaseModel):
     """Address detail information for v6.0."""
 
@@ -145,6 +219,137 @@ class V60AddressDetail(BaseModel):
     incorporated: str = Field(..., description="Incorporation status")
     geo_lat: float = Field(..., alias="geoLat", description="Geocoded latitude")
     geo_lng: float = Field(..., alias="geoLng", description="Geocoded longitude")
+    address: Optional[V60AddressComponents] = Field(
+        None,
+        description=(
+            "Geocoded address broken into parts. Present only when the request "
+            "set address_detail_extended=True"
+        ),
+    )
+
+
+class V60RateRule(BaseModel):
+    """A product rate rule that applies to a TIC in the resolved jurisdiction."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    jur_tax_code: Optional[str] = Field(
+        None,
+        alias="jurTaxCode",
+        description="Code identifying the jurisdiction the rule applies to",
+    )
+    effective_dt: Optional[int] = Field(
+        None,
+        alias="effectiveDt",
+        description="Date the rule takes effect, in YYYYMMDD format",
+    )
+    expires_dt: Optional[int] = Field(
+        None,
+        alias="expiresDt",
+        description=(
+            "Date the rule expires, in YYYYMMDD format; null means still in effect"
+        ),
+    )
+    effective_tax_rate: Optional[float] = Field(
+        None,
+        alias="effectiveTaxRate",
+        description=(
+            "Decimal tax rate that applies to this product in this jurisdiction"
+        ),
+    )
+    percent_taxable: Optional[float] = Field(
+        None,
+        alias="percentTaxable",
+        description="Fraction of the sale that is taxable (0.5 means half-exempt)",
+    )
+    exempt_over: Optional[float] = Field(
+        None,
+        alias="exemptOver",
+        description="Amounts above this dollar value are exempt",
+    )
+    exempt_under: Optional[float] = Field(
+        None,
+        alias="exemptUnder",
+        description="Amounts below this dollar value are exempt",
+    )
+    taxable_portion_over: Optional[float] = Field(
+        None,
+        alias="taxablePortionOver",
+        description="Only the amount over this threshold is taxed",
+    )
+    rate_cap_per_unit: Optional[float] = Field(
+        None,
+        alias="rateCapPerUnit",
+        description="Maximum tax rate cap per unit (e.g. $0.30/cigar)",
+    )
+    per_volume_tax_rate: Optional[float] = Field(
+        None,
+        alias="perVolumeTaxRate",
+        description="Per-volume tax rate for volume-based overrides (e.g. $0.05/mL)",
+    )
+    per_volume_unit: Optional[str] = Field(
+        None,
+        alias="perVolumeUnit",
+        description="Unit of measurement for per_volume_tax_rate (e.g. mL)",
+    )
+    is_destination_tax_type: Optional[bool] = Field(
+        None,
+        alias="isDestinationTaxType",
+        description="Whether the rule follows destination-based sourcing",
+    )
+    is_food_drug: Optional[bool] = Field(
+        None,
+        alias="isFoodDrug",
+        description="Whether the product falls under food/drug classification",
+    )
+
+
+class V60TaxabilityCode(BaseModel):
+    """Resolved taxability code details and its applicable rate rules."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str = Field(..., description="Taxability Information Code supplied on request")
+    state_fips: str = Field(
+        ..., alias="stateFIPS", description="State FIPS code for the request location"
+    )
+    county_fips: str = Field(
+        ...,
+        alias="countyFIPS",
+        description="County FIPS code for the request location",
+    )
+    title: str = Field(..., description="Short title of the TIC")
+    label: str = Field(..., description="Longer description of the TIC")
+    rate_action_code: str = Field(
+        ...,
+        alias="rateActionCode",
+        description=(
+            "Outcome of the TIC lookup: T00 (valid, rules listed), T01 (valid, no "
+            "applicable rules), T02 (invalid TIC), T03 (invalid TIC format)"
+        ),
+    )
+    rate_action_message: str = Field(
+        ...,
+        alias="rateActionMessage",
+        description="Human-readable explanation of the rate_action_code",
+    )
+    rate_rules: Optional[List[V60RateRule]] = Field(
+        None,
+        alias="rateRules",
+        description="Product rate rules active on the current date",
+    )
+
+
+class V60ProductDetail(BaseModel):
+    """Product-specific tax rules for a requested taxability code."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    taxability_code: V60TaxabilityCode = Field(
+        ...,
+        alias="taxabilityCode",
+        description="Resolved taxability code details and applicable rate rules",
+    )
 
 
 class V60Response(BaseModel):
@@ -172,6 +377,15 @@ class V60Response(BaseModel):
     )
     address_detail: V60AddressDetail = Field(
         ..., alias="addressDetail", description="Address details"
+    )
+    product_detail: Optional[V60ProductDetail] = Field(
+        None,
+        alias="productDetail",
+        description=(
+            "Product-specific tax rules. Present only when taxability_code is "
+            "supplied on the request and the account carries the product_rates "
+            "entitlement"
+        ),
     )
 
 
@@ -342,6 +556,33 @@ class V60PostalCodeAddressDetail(BaseModel):
     )
 
 
+class V60SingleArticleTax(BaseModel):
+    """Tennessee Single Article Tax breakdown.
+
+    Present only when ``sat_item_total`` is supplied on a Tennessee lookup.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    applied_total: str = Field(
+        ..., alias="appliedTotal", description="Single-article item total applied"
+    )
+    county_tax_rate: str = Field(
+        ..., alias="countyTaxRate", description="County tax rate used"
+    )
+    local_tax_limit: str = Field(
+        ..., alias="localTaxLimit", description="Local tax limit applied"
+    )
+    local_tax_total: str = Field(
+        ..., alias="localTaxTotal", description="Total local tax calculated"
+    )
+    state_additional_tax_total: str = Field(
+        ...,
+        alias="stateAdditionalTaxTotal",
+        description="Additional state tax calculated for the single article",
+    )
+
+
 class V60PostalCodeResponse(BaseModel):
     """Response for postal code lookup.
 
@@ -357,6 +598,14 @@ class V60PostalCodeResponse(BaseModel):
     )
     address_detail: V60PostalCodeAddressDetail = Field(
         ..., alias="addressDetail", description="Address details for postal code lookup"
+    )
+    sat_tax_detail: Optional[V60SingleArticleTax] = Field(
+        None,
+        alias="satTaxDetail",
+        description=(
+            "Tennessee Single Article Tax breakdown. Present only when "
+            "sat_item_total is supplied on a Tennessee lookup"
+        ),
     )
 
 
@@ -431,19 +680,35 @@ class ProductCodeSearchResponse(BaseModel):
     Attributes:
         query: The original query sent in the POST request.
         results: Array of matching product codes ranked by relevance.
+        next_cursor: Cursor for retrieving the next page of results.
+        schema_url: URL to the JSON Schema describing this response.
     """
 
     model_config = ConfigDict(populate_by_name=True)
 
     query: str = Field(..., description="The original query sent in the POST request")
     results: List["ProductCodeSearchResult"] = Field(
-        ...,
+        default_factory=list,
         description="Array of matching product codes ranked and scored by relevance",
+    )
+    next_cursor: Optional[str] = Field(
+        None,
+        alias="nextCursor",
+        description="Cursor for retrieving the next page of results",
+    )
+    schema_url: Optional[str] = Field(
+        None,
+        alias="$schema",
+        description="URL to the JSON Schema describing this response",
     )
 
 
 class ProductCodeRecommendation(BaseModel):
     """A single AI-powered product code recommendation.
+
+    Only ``status`` is guaranteed. When ``status`` is ``"fail"`` the API
+    returns ``error`` populated and every other field null, so all remaining
+    fields are optional.
 
     Attributes:
         status: Status of the prediction result (success or fail).
@@ -461,24 +726,30 @@ class ProductCodeRecommendation(BaseModel):
         ..., description="Status of the prediction result (success or fail)"
     )
     error: Optional[str] = Field(
-        None, description="Non-null error message when the prediction fails"
+        None,
+        description=(
+            'Error string formatted as "<code> - <message>" on failure; '
+            "null on success"
+        ),
     )
-    tic_id: int = Field(
-        ...,
+    tic_id: Optional[int] = Field(
+        None,
         alias="ticId",
         description="The recommended Taxability Information Code",
     )
-    label: str = Field(..., description="The taxabilityCode label from the TIC data")
-    natural_label: str = Field(
-        ...,
+    label: Optional[str] = Field(
+        None, description="The taxabilityCode label from the TIC data"
+    )
+    natural_label: Optional[str] = Field(
+        None,
         alias="naturalLabel",
         description="A natural label refactored to align with the description",
     )
-    tic_description: str = Field(
-        ..., description="Full description of the recommended TIC code"
+    tic_description: Optional[str] = Field(
+        None, description="Full description of the recommended TIC code"
     )
-    product_description: str = Field(
-        ..., description="The original product description sent in the query"
+    product_description: Optional[str] = Field(
+        None, description="The original product description sent in the query"
     )
 
 

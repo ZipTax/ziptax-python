@@ -1,5 +1,7 @@
 """Tests for API functions."""
 
+import warnings
+
 import pytest
 from pydantic import ValidationError
 
@@ -13,6 +15,7 @@ from ziptax.models import (
     CartLineItem,
     CreateOrderFromCartRequest,
     CreateOrderRequest,
+    MerchantGetOrderRequest,
     OrderResponse,
     ProductCodeRecommendationResponse,
     ProductCodeSearchResponse,
@@ -1879,3 +1882,434 @@ class TestCreateOrderFromCart:
         )
         assert request.cart_id == "ce4a1234-5678-90ab-cdef-1234567890ab"
         assert request.order_id == "my-order-1"
+
+
+class TestTaxCloudDirectDeprecation:
+    """The direct-to-TaxCloud functions warn but keep working."""
+
+    @pytest.mark.parametrize(
+        "name,replacement",
+        [
+            ("CreateOrder", "MerchantCreateOrder"),
+            ("GetOrder", "MerchantGetOrder"),
+            ("UpdateOrder", "MerchantUpdateOrder"),
+            ("RefundOrder", "MerchantCreateRefund"),
+            ("CreateOrderFromCart", "MerchantCreateOrderFromCart"),
+        ],
+    )
+    def test_replacement_exists(self, mock_http_client, mock_config, name, replacement):
+        """Every deprecated function names a real merchant-layer replacement."""
+        functions = Functions(mock_http_client, mock_config)
+
+        assert hasattr(functions, name)
+        assert hasattr(functions, replacement)
+
+    def test_get_order_warns(
+        self,
+        mock_http_client,
+        mock_taxcloud_http_client,
+        mock_taxcloud_config,
+        sample_order_response,
+    ):
+        """GetOrder emits a DeprecationWarning naming its replacement."""
+        mock_taxcloud_http_client.get.return_value = sample_order_response
+        functions = Functions(
+            mock_http_client, mock_taxcloud_config, mock_taxcloud_http_client
+        )
+
+        with pytest.warns(DeprecationWarning, match="MerchantGetOrder"):
+            response = functions.GetOrder("test-order-1")
+
+        assert isinstance(response, OrderResponse)
+
+    def test_warning_does_not_fire_before_config_check(
+        self, mock_http_client, mock_config
+    ):
+        """A missing-credentials error still raises rather than only warning."""
+        functions = Functions(mock_http_client, mock_config)
+
+        with pytest.raises(ZipTaxCloudConfigError):
+            functions.GetOrder("test-order-1")
+
+    def test_merchant_functions_do_not_warn(self, mock_http_client, mock_config):
+        """The merchant-layer replacements are not deprecated."""
+        mock_http_client.post.return_value = {
+            "orderId": "o1",
+            "connectionId": "c1",
+        }
+        functions = Functions(mock_http_client, mock_config)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            functions.MerchantGetOrder(
+                MerchantGetOrderRequest(merchant_id="m-1", order_id="o1")
+            )
+
+
+class TestV60RequestParameters:
+    """Test cases for the v6.0 query parameters added in 0.3.0."""
+
+    def test_extended_flags_sent(
+        self, mock_http_client, mock_config, sample_v60_response
+    ):
+        """The extended-detail flags are sent as string booleans."""
+        mock_http_client.get.return_value = sample_v60_response
+        functions = Functions(mock_http_client, mock_config)
+
+        functions.GetSalesTaxByAddress(
+            "200 Spectrum Center Drive, Irvine, CA 92618",
+            address_detail_extended=True,
+            shipping_extended=True,
+            adjustment="destination",
+            city="Irvine",
+            state="CA",
+            sat_item_total=1600.0,
+        )
+
+        params = mock_http_client.get.call_args[1]["params"]
+        assert params["addressDetailExtended"] == "true"
+        assert params["shippingExtended"] == "true"
+        assert params["adjustment"] == "destination"
+        assert params["city"] == "Irvine"
+        assert params["state"] == "CA"
+        assert params["sat_item_total"] == 1600.0
+
+    def test_flags_omitted_by_default(
+        self, mock_http_client, mock_config, sample_v60_response
+    ):
+        """Unset optional parameters are not sent."""
+        mock_http_client.get.return_value = sample_v60_response
+        functions = Functions(mock_http_client, mock_config)
+
+        functions.GetSalesTaxByAddress("200 Spectrum Center Drive, Irvine, CA 92618")
+
+        params = mock_http_client.get.call_args[1]["params"]
+        for key in (
+            "addressDetailExtended",
+            "shippingExtended",
+            "adjustment",
+            "city",
+            "state",
+            "sat_item_total",
+        ):
+            assert key not in params
+
+    def test_invalid_adjustment_rejected(self, mock_http_client, mock_config):
+        """An unknown adjustment mode is rejected before the request."""
+        functions = Functions(mock_http_client, mock_config)
+
+        with pytest.raises(ZipTaxValidationError, match="Adjustment must be one of"):
+            functions.GetSalesTaxByAddress("200 Spectrum Center Dr", adjustment="both")
+
+        mock_http_client.get.assert_not_called()
+
+    @pytest.mark.parametrize("code", ["USA", "CAN", "PRI", "ASM", "GUM", "MNP", "VIR"])
+    def test_territory_country_codes_accepted(
+        self, mock_http_client, mock_config, sample_v60_response, code
+    ):
+        """US territories and Canada are accepted country codes."""
+        mock_http_client.get.return_value = sample_v60_response
+        functions = Functions(mock_http_client, mock_config)
+
+        functions.GetSalesTaxByAddress("1 Main St", country_code=code)
+
+        assert mock_http_client.get.call_args[1]["params"]["countryCode"] == code
+
+    def test_geolocation_accepts_new_parameters(
+        self, mock_http_client, mock_config, sample_v60_response
+    ):
+        """GetSalesTaxByGeoLocation accepts taxability_code and the new flags."""
+        mock_http_client.get.return_value = sample_v60_response
+        functions = Functions(mock_http_client, mock_config)
+
+        functions.GetSalesTaxByGeoLocation(
+            lat="33.6595",
+            lng="-117.7422",
+            taxability_code="20010",
+            shipping_extended=True,
+        )
+
+        params = mock_http_client.get.call_args[1]["params"]
+        assert params["taxabilityCode"] == "20010"
+        assert params["shippingExtended"] == "true"
+
+    def test_postal_code_accepts_new_parameters(
+        self, mock_http_client, mock_config, sample_postal_code_response
+    ):
+        """GetRatesByPostalCode accepts the narrowing and SAT parameters."""
+        mock_http_client.get.return_value = sample_postal_code_response
+        functions = Functions(mock_http_client, mock_config)
+
+        functions.GetRatesByPostalCode(
+            "37201",
+            state="TN",
+            city="Nashville",
+            county="Davidson",
+            historical="202401",
+            sat_item_total=1600.0,
+        )
+
+        params = mock_http_client.get.call_args[1]["params"]
+        assert params["state"] == "TN"
+        assert params["city"] == "Nashville"
+        assert params["county"] == "Davidson"
+        assert params["historical"] == "202401"
+        assert params["sat_item_total"] == 1600.0
+
+    def test_geolocation_all_new_parameters(
+        self, mock_http_client, mock_config, sample_v60_response
+    ):
+        """Every new geolocation parameter reaches the query string."""
+        mock_http_client.get.return_value = sample_v60_response
+        functions = Functions(mock_http_client, mock_config)
+
+        functions.GetSalesTaxByGeoLocation(
+            lat="36.1627",
+            lng="-86.7816",
+            adjustment="origin",
+            address_detail_extended=True,
+            shipping_extended=True,
+            sat_item_total=1600.0,
+        )
+
+        params = mock_http_client.get.call_args[1]["params"]
+        assert params["adjustment"] == "origin"
+        assert params["addressDetailExtended"] == "true"
+        assert params["shippingExtended"] == "true"
+        assert params["sat_item_total"] == 1600.0
+
+    def test_geolocation_invalid_adjustment(self, mock_http_client, mock_config):
+        """An unknown adjustment mode is rejected on the geolocation path too."""
+        functions = Functions(mock_http_client, mock_config)
+
+        with pytest.raises(ZipTaxValidationError, match="Adjustment must be one of"):
+            functions.GetSalesTaxByGeoLocation(
+                lat="36.1627", lng="-86.7816", adjustment="nowhere"
+            )
+
+    def test_postal_code_invalid_historical(self, mock_http_client, mock_config):
+        """An invalid historical value is rejected before the request."""
+        functions = Functions(mock_http_client, mock_config)
+
+        with pytest.raises(ZipTaxValidationError):
+            functions.GetRatesByPostalCode("37201", historical="2024")
+
+
+class TestV60ResponseAdditions:
+    """Test cases for the v6.0 response objects added in 0.3.0."""
+
+    def test_product_detail_parsed(
+        self, mock_http_client, mock_config, sample_v60_response
+    ):
+        """productDetail parses into the typed model when present."""
+        payload = dict(sample_v60_response)
+        payload["productDetail"] = {
+            "taxabilityCode": {
+                "id": "20010",
+                "stateFIPS": "6",
+                "countyFIPS": "059",
+                "title": "Prescription drugs",
+                "label": "Medications dispensed pursuant to a prescription",
+                "rateActionCode": "T00",
+                "rateActionMessage": "Valid tic, rules listed.",
+                "rateRules": [
+                    {
+                        "jurTaxCode": "06",
+                        "effectiveDt": 20200101,
+                        "expiresDt": None,
+                        "effectiveTaxRate": 0.0,
+                        "percentTaxable": None,
+                        "exemptOver": None,
+                        "exemptUnder": None,
+                        "taxablePortionOver": None,
+                        "rateCapPerUnit": None,
+                        "perVolumeTaxRate": None,
+                        "perVolumeUnit": None,
+                        "isDestinationTaxType": True,
+                        "isFoodDrug": True,
+                    }
+                ],
+            }
+        }
+        mock_http_client.get.return_value = payload
+        functions = Functions(mock_http_client, mock_config)
+
+        response = functions.GetSalesTaxByAddress("1 Main St", taxability_code="20010")
+
+        code = response.product_detail.taxability_code
+        assert code.id == "20010"
+        assert code.rate_action_code == "T00"
+        assert code.rate_rules[0].effective_dt == 20200101
+        assert code.rate_rules[0].is_food_drug is True
+        assert code.rate_rules[0].expires_dt is None
+
+    def test_product_detail_absent_by_default(
+        self, mock_http_client, mock_config, sample_v60_response
+    ):
+        """A response without productDetail leaves the field None."""
+        mock_http_client.get.return_value = sample_v60_response
+        functions = Functions(mock_http_client, mock_config)
+
+        response = functions.GetSalesTaxByAddress("1 Main St")
+
+        assert response.product_detail is None
+
+    def test_address_components_parsed(
+        self, mock_http_client, mock_config, sample_v60_response
+    ):
+        """addressDetail.address parses when extended detail is requested."""
+        payload = dict(sample_v60_response)
+        payload["addressDetail"] = dict(payload["addressDetail"])
+        payload["addressDetail"]["address"] = {
+            "countryCode": "USA",
+            "countryName": "United States",
+            "stateCode": "CA",
+            "state": "California",
+            "county": "Orange",
+            "city": "Irvine",
+            "street": "Spectrum Center Dr",
+            "postalCode": "92618-4966",
+            "houseNumber": "200",
+        }
+        mock_http_client.get.return_value = payload
+        functions = Functions(mock_http_client, mock_config)
+
+        response = functions.GetSalesTaxByAddress(
+            "200 Spectrum Center Dr", address_detail_extended=True
+        )
+
+        assert response.address_detail.address.city == "Irvine"
+        assert response.address_detail.address.postal_code == "92618-4966"
+        assert response.address_detail.address.house_number == "200"
+
+    def test_shipping_extended_parsed(
+        self, mock_http_client, mock_config, sample_v60_response
+    ):
+        """shipping.shippingExtended parses when requested."""
+        payload = dict(sample_v60_response)
+        payload["shipping"] = dict(payload["shipping"])
+        payload["shipping"]["shippingExtended"] = {
+            "rule": "EXEMPT_WHEN_SEPARATELY_STATED",
+            "exemptWhenSeparatelyStated": "true",
+            "description": "Shipping is exempt when separately stated.",
+            "stateCode": "CA",
+            "stateName": "California",
+        }
+        mock_http_client.get.return_value = payload
+        functions = Functions(mock_http_client, mock_config)
+
+        response = functions.GetSalesTaxByAddress(
+            "200 Spectrum Center Dr", shipping_extended=True
+        )
+
+        extended = response.shipping.shipping_extended
+        assert extended.rule == "EXEMPT_WHEN_SEPARATELY_STATED"
+        assert extended.exempt_when_separately_stated == "true"
+        assert extended.state_code == "CA"
+
+    def test_sat_tax_detail_parsed(
+        self, mock_http_client, mock_config, sample_postal_code_response
+    ):
+        """satTaxDetail parses on the legacy-shaped postal code response."""
+        payload = dict(sample_postal_code_response)
+        payload["satTaxDetail"] = {
+            "appliedTotal": "1600.00",
+            "countyTaxRate": "0.0225",
+            "localTaxLimit": "1600.00",
+            "localTaxTotal": "36.00",
+            "stateAdditionalTaxTotal": "44.75",
+        }
+        mock_http_client.get.return_value = payload
+        functions = Functions(mock_http_client, mock_config)
+
+        response = functions.GetRatesByPostalCode("37201", sat_item_total=1600.0)
+
+        assert response.sat_tax_detail.applied_total == "1600.00"
+        assert response.sat_tax_detail.local_tax_total == "36.00"
+
+    def test_sat_tax_detail_absent_by_default(
+        self, mock_http_client, mock_config, sample_postal_code_response
+    ):
+        """A response without satTaxDetail leaves the field None."""
+        mock_http_client.get.return_value = sample_postal_code_response
+        functions = Functions(mock_http_client, mock_config)
+
+        response = functions.GetRatesByPostalCode("92694")
+
+        assert response.sat_tax_detail is None
+
+
+class TestProductCodeResponseAdditions:
+    """Test cases for the TIC search and recommend response fixes."""
+
+    def test_search_pagination_fields(self, mock_http_client, mock_config):
+        """nextCursor and $schema parse off the search envelope."""
+        mock_http_client.post.return_value = {
+            "$schema": "https://api.zip-tax.com/schemas/ticsearch",
+            "nextCursor": "eyJvZmZzZXQiOjEwfQ==",
+            "query": "baked goods",
+            "results": [
+                {
+                    "ticId": 41030,
+                    "label": "Bakery Items",
+                    "naturalLabel": "Bakery Items",
+                    "description": "Bakery items sold without utensils",
+                    "documentation": "Long form documentation",
+                    "rank": 1,
+                    "score": 0.94,
+                }
+            ],
+        }
+        functions = Functions(mock_http_client, mock_config)
+
+        response = functions.SearchProductCodes("baked goods")
+
+        assert response.next_cursor == "eyJvZmZzZXQiOjEwfQ=="
+        assert response.schema_url == "https://api.zip-tax.com/schemas/ticsearch"
+        assert response.results[0].tic_id == 41030
+
+    def test_search_without_pagination_fields(self, mock_http_client, mock_config):
+        """A response omitting nextCursor and $schema still parses."""
+        mock_http_client.post.return_value = {"query": "q", "results": []}
+        functions = Functions(mock_http_client, mock_config)
+
+        response = functions.SearchProductCodes("q")
+
+        assert response.next_cursor is None
+        assert response.schema_url is None
+        assert response.results == []
+
+    def test_recommend_failed_prediction(self, mock_http_client, mock_config):
+        """A failed prediction returns nulls without raising."""
+        mock_http_client.post.return_value = {
+            "predictions": [
+                {
+                    "status": "fail",
+                    "error": "400 - could not classify",
+                    "ticId": None,
+                    "label": None,
+                    "naturalLabel": None,
+                    "tic_description": None,
+                    "product_description": None,
+                }
+            ]
+        }
+        functions = Functions(mock_http_client, mock_config)
+
+        response = functions.RecommendProductCode("unclassifiable widget")
+
+        prediction = response.predictions[0]
+        assert prediction.status == "fail"
+        assert prediction.error == "400 - could not classify"
+        assert prediction.tic_id is None
+        assert prediction.label is None
+
+    def test_recommend_status_only(self, mock_http_client, mock_config):
+        """Only status is required on a prediction."""
+        mock_http_client.post.return_value = {"predictions": [{"status": "fail"}]}
+        functions = Functions(mock_http_client, mock_config)
+
+        response = functions.RecommendProductCode("x")
+
+        assert response.predictions[0].status == "fail"
+        assert response.predictions[0].error is None

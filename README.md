@@ -10,7 +10,8 @@ Official Python SDK for the [Ziptax API](https://zip.tax) - Get accurate sales a
 ### Core Features (ZipTax API)
 - 🚀 Simple and intuitive API
 - 🛒 Cart tax calculation with per-item tax rates
-- 🏷️ Product code (TIC) search and AI-powered recommendation
+- 🏷️ Product code (TIC) search, AI-powered recommendation, and full TIC data
+- 📐 Product rate rules, extended address components, and shipping rules on v6.0 lookups
 - 🔄 Automatic retry logic with exponential backoff
 - ✅ Input validation
 - 🔍 Type hints for better IDE support
@@ -19,11 +20,21 @@ Official Python SDK for the [Ziptax API](https://zip.tax) - Get accurate sales a
 - ⚡ Support for concurrent operations
 - 🧪 Well-tested with high code coverage
 
-### TaxCloud Integration (Optional)
+### Merchant Compliance (Platform Integrations)
+- 🏬 **Merchant Management**: Create, update, delete, and list merchants
+- 🧾 **Transactions**: Cart calculation, orders, and refunds per merchant
+- 📄 **Exemption Certificates**: Create, retrieve, list, and delete
+- 🔀 **One API Key**: Everything routes through `api.zip-tax.com` with your Ziptax key
+- 🧭 **Both Compliance Models**: Self-managed merchants use the Ziptax rate engine;
+  TaxCloud-connected merchants forward to TaxCloud using stored credentials
+
+### TaxCloud Integration (Optional, Deprecated)
 - 📋 **Order Management**: Create, retrieve, and update orders
 - 💰 **Refund Processing**: Full and partial refund support
-- 🔗 **Dual API Support**: Seamlessly integrate both ZipTax and TaxCloud
 - 🔐 **Optional Configuration**: TaxCloud features only enabled when credentials provided
+- ⚠️ **Deprecated in 0.3.0**: These call the TaxCloud API directly, which is no longer
+  the documented integration path. Use the merchant functions instead
+  (see [Migrating to the merchant layer](#migrating-to-the-merchant-layer))
 
 ## Installation
 
@@ -81,7 +92,7 @@ with ZipTaxClient.api_key("your-api-key-here") as client:
 ```python
 response = client.request.GetSalesTaxByAddress(
     address="200 Spectrum Center Drive, Irvine, CA 92618",
-    country_code="USA",      # Optional: "USA" or "CAN" (default: "USA")
+    country_code="USA",      # Optional: USA, CAN, PRI, ASM, GUM, MNP, VIR
     historical="202401",     # Optional: Historical date (YYYYMM format)
     format="json",           # Optional: Response format (default: "json")
 )
@@ -111,6 +122,44 @@ if response.sourcing_rules:
     print(f"Sourcing: {response.sourcing_rules.value}")
 ```
 
+#### Extended v6.0 Options
+
+`GetSalesTaxByAddress` and `GetSalesTaxByGeoLocation` accept additional
+parameters that enrich the response.
+
+```python
+response = client.request.GetSalesTaxByAddress(
+    address="200 Spectrum Center Drive, Irvine, CA 92618",
+    taxability_code="20010",         # Adds product_detail with rate rules
+    adjustment="auto",               # "auto" (default), "origin", "destination"
+    address_detail_extended=True,    # Adds address_detail.address components
+    shipping_extended=True,          # Adds shipping.shipping_extended
+    city="Irvine",                   # Narrow the lookup
+    state="CA",
+)
+
+# Product rate rules for the requested TIC
+if response.product_detail:
+    code = response.product_detail.taxability_code
+    print(f"{code.title} ({code.rate_action_code}): {code.rate_action_message}")
+    for rule in code.rate_rules or []:
+        print(f"  {rule.jur_tax_code}: rate={rule.effective_tax_rate}")
+
+# Geocoded address broken into parts
+if response.address_detail.address:
+    parts = response.address_detail.address
+    print(f"{parts.house_number} {parts.street}, {parts.city} {parts.postal_code}")
+
+# Detailed shipping rule
+if response.shipping.shipping_extended:
+    rule = response.shipping.shipping_extended
+    print(f"{rule.state_code}: {rule.rule} - {rule.description}")
+```
+
+`rate_action_code` reports the outcome of the TIC lookup: `T00` (valid, rules
+listed), `T01` (valid, no applicable rules), `T02` (invalid TIC), `T03`
+(invalid TIC format).
+
 ### Get Sales Tax by Geolocation
 
 ```python
@@ -139,15 +188,55 @@ for result in response.results:
     print(f"Use Tax: {result.tax_use * 100:.2f}%")
 ```
 
+Postal-code lookups also accept `state`, `city`, `county`, `historical`, and
+`sat_item_total`. Supplying `sat_item_total` on a Tennessee lookup adds a
+Single Article Tax breakdown:
+
+```python
+response = client.request.GetRatesByPostalCode("37201", sat_item_total=1600.0)
+
+if response.sat_tax_detail:
+    print(f"Local tax total: {response.sat_tax_detail.local_tax_total}")
+```
+
 ### Get Account Metrics
 
 ```python
+# Simplified v6.0 counters (GET /account/v60/metrics)
 metrics = client.request.GetAccountMetrics()
 
 print(f"Requests: {metrics.request_count:,} / {metrics.request_limit:,}")
 print(f"Usage: {metrics.usage_percent:.2f}%")
 print(f"Account Active: {metrics.is_active}")
 print(f"Message: {metrics.message}")
+
+# Per-pool breakdown (GET /account/metrics)
+usage = client.request.GetAccountUsage()
+
+print(f"Core:     {usage.core_request_count:,} / {usage.core_request_limit:,}")
+print(f"Geo:      {usage.geo_request_count:,} / {usage.geo_request_limit:,}")
+print(f"Merchant: {usage.merchant_request_count:,} / {usage.merchant_request_limit:,}")
+print(f"Geocoding enabled: {usage.geo_enabled}")
+```
+
+### Get TIC Data
+
+```python
+data = client.request.GetTicData()
+
+for entry in data.tic_list[:5]:
+    tic = entry.tic
+    print(f"{tic.id}: {tic.title} (parent: {tic.parent or 'top-level'})")
+```
+
+### Health and System Metadata
+
+```python
+health = client.request.GetHealth()
+print(f"{health.status} - taxdata {health.components.taxdata}")
+
+metadata = client.request.GetSystemMetadata()
+print(f"{metadata.hostname} on {metadata.go_version}")
 ```
 
 ### Search Product Codes (TIC)
@@ -163,6 +252,9 @@ for result in response.results:
     print(f"TIC {result.tic_id}: {result.label}")
     print(f"  Score: {result.score:.4f} (Rank: {result.rank})")
     print(f"  Description: {result.description}")
+
+# The API also returns a pagination cursor and its schema URL
+print(response.next_cursor, response.schema_url)
 ```
 
 Use the returned `tic_id` as the `taxability_code` parameter in rate requests or cart line items. For v60 rate requests, convert to `str` first:
@@ -270,7 +362,243 @@ except ValidationError as e:
     print(e)  # price must be greater than 0
 ```
 
+## Merchant Compliance
+
+Platform integrations that serve multiple merchants use the merchant layer.
+Everything runs through `api.zip-tax.com` with your Ziptax API key; each call
+identifies the merchant with a `merchant_id`.
+
+Ziptax routes on the merchant's compliance model:
+
+| | Self-managed | TaxCloud-connected |
+|---|---|---|
+| Created with | `merchant_type="self-managed"` | `merchant_type="taxcloud"` (default) |
+| Active | Immediately, no invite | Once the merchant connects |
+| Tax calculation | Ziptax rate engine, in-process | Forwarded to TaxCloud |
+| Persisted | No | Yes |
+| Discounts | Not supported | Supported |
+| Orders / refunds / certificates | Not available (403) | Available |
+| Plan | Pro and Enterprise | Enterprise |
+
+### Create a Merchant
+
+```python
+from ziptax import ZipTaxClient
+from ziptax.models import CreateMerchantRequest, MerchantType
+
+client = ZipTaxClient.api_key("your-ziptax-api-key")
+
+merchant = client.request.CreateMerchant(
+    CreateMerchantRequest(
+        merchant_name="Acme Supply Co",
+        contact_email="ops@acme.example",
+        reference_id="your-internal-id-1042",
+        merchant_type=MerchantType.SELF_MANAGED,
+    )
+)
+print(merchant.merchant_id)  # UUID to use on every later call
+```
+
+To connect a merchant who already has a TaxCloud account, create them with
+`merchant_type="taxcloud"` and store their credentials:
+
+```python
+from ziptax.models import SetMerchantCredentialsRequest
+
+client.request.SetMerchantCredentials(
+    SetMerchantCredentialsRequest(
+        merchant_id=merchant.merchant_id,
+        connection_id="25eb9b97-5acb-492d-b720-c03e79cf715a",
+        api_key="the-merchants-taxcloud-api-key",
+    )
+)
+```
+
+To invite a merchant who does not yet use TaxCloud, set
+`send_taxcloud_invite=True` on `CreateMerchant` instead.
+
+Check where a merchant stands with `GetMerchant`:
+
+```python
+merchant = client.request.GetMerchant("9f4c1e2a-7b3d-4c5e-8a91-2f6b0d4e7c13")
+# status is one of: taxcloud_invited, taxcloud_connected,
+# taxcloud_disconnected, external_compliance (self-managed)
+print(merchant.status)
+```
+
+### Calculate Cart Tax for a Merchant
+
+The same request body works for both compliance models.
+
+```python
+from ziptax.models import (
+    MerchantAddress,
+    MerchantCalculateCartRequest,
+    MerchantCart,
+    MerchantCartLineItem,
+    MerchantCurrency,
+)
+
+result = client.request.MerchantCalculateCart(
+    MerchantCalculateCartRequest(
+        merchant_id="9f4c1e2a-7b3d-4c5e-8a91-2f6b0d4e7c13",
+        items=[
+            MerchantCart(
+                cart_id="my-cart-1",
+                customer_id="customer-453",
+                currency=MerchantCurrency(currency_code="USD"),
+                origin=MerchantAddress(
+                    line1="1600 Amphitheatre Pkwy",
+                    city="Mountain View",
+                    state="CA",
+                    zip="94043",
+                ),
+                destination=MerchantAddress(
+                    line1="350 5th Ave",
+                    city="New York",
+                    state="NY",
+                    zip="10118",
+                ),
+                line_items=[
+                    MerchantCartLineItem(
+                        index=0, item_id="sku-1", price=10.75, quantity=1.5, tic=0
+                    ),
+                    MerchantCartLineItem(
+                        index=1, item_id="ship", price=8.95, quantity=1, tic=10001
+                    ),
+                ],
+            )
+        ],
+    )
+)
+
+for item in result.items:
+    for line in item.line_items:
+        print(f"{line.item_id}: rate={line.tax.rate} amount={line.tax.amount}")
+```
+
+`connection_id` and `transaction_date` are present only on the
+TaxCloud-connected path. On the self-managed path they are `None`, because
+nothing is persisted and no TaxCloud call is made.
+
+### Orders and Refunds
+
+Available to TaxCloud-connected merchants only.
+
+```python
+from ziptax.models import (
+    MerchantCreateOrderFromCartRequest,
+    MerchantCreateRefundRequest,
+    MerchantGetOrderRequest,
+    MerchantRefundItem,
+)
+
+# Capture a calculated cart as an order
+order = client.request.MerchantCreateOrderFromCart(
+    MerchantCreateOrderFromCartRequest(
+        merchant_id="9f4c1e2a-7b3d-4c5e-8a91-2f6b0d4e7c13",
+        cart_id="my-cart-1",
+        order_id="my-order-1",
+        completed=True,
+    )
+)
+
+# Retrieve it, including refunds
+order = client.request.MerchantGetOrder(
+    MerchantGetOrderRequest(
+        merchant_id="9f4c1e2a-7b3d-4c5e-8a91-2f6b0d4e7c13",
+        order_id="my-order-1",
+        expand="refunds",
+    )
+)
+
+# Partial refund (omit items for a full refund)
+refund = client.request.MerchantCreateRefund(
+    MerchantCreateRefundRequest(
+        merchant_id="9f4c1e2a-7b3d-4c5e-8a91-2f6b0d4e7c13",
+        order_id="my-order-1",
+        items=[MerchantRefundItem(item_id="sku-1", quantity=1.0)],
+    )
+)
+```
+
+### Exemption Certificates
+
+```python
+from ziptax.models import (
+    CreateExemptionCertificateRequest,
+    ExemptionCertificateBusinessType,
+    ExemptionCertificateReason,
+    ExemptState,
+    ListExemptionCertificatesRequest,
+    MerchantAddress,
+)
+
+cert = client.request.CreateExemptionCertificate(
+    CreateExemptionCertificateRequest(
+        merchant_id="9f4c1e2a-7b3d-4c5e-8a91-2f6b0d4e7c13",
+        customer_id="customer-453",
+        customer_name="Acme Resale LLC",
+        customer_business_type=ExemptionCertificateBusinessType.RETAIL_TRADE,
+        reason=ExemptionCertificateReason.RESALE,
+        reason_description="Resale",
+        address=MerchantAddress(
+            line1="350 5th Ave", city="New York", state="NY", zip="10118"
+        ),
+        states=[ExemptState(abbreviation="NY")],
+    )
+)
+
+# Reference cert.certificate_id as exemption_id on later carts and orders.
+
+# List with pagination
+page = client.request.ListExemptionCertificates(
+    ListExemptionCertificatesRequest(
+        merchant_id="9f4c1e2a-7b3d-4c5e-8a91-2f6b0d4e7c13", limit=20
+    )
+)
+while page.next_cursor:
+    page = client.request.ListExemptionCertificates(
+        ListExemptionCertificatesRequest(
+            merchant_id="9f4c1e2a-7b3d-4c5e-8a91-2f6b0d4e7c13",
+            limit=20,
+            cursor=page.next_cursor,
+        )
+    )
+```
+
+## Migrating to the Merchant Layer
+
+The direct-to-TaxCloud functions still work but emit a `DeprecationWarning` as
+of 0.3.0. The merchant equivalents take a `merchant_id` instead of client-level
+TaxCloud credentials, and use structured addresses.
+
+| Deprecated | Replacement |
+|---|---|
+| `CreateOrder(request)` | `MerchantCreateOrder(request)` |
+| `CreateOrderFromCart(request)` | `MerchantCreateOrderFromCart(request)` |
+| `GetOrder(order_id)` | `MerchantGetOrder(request)` |
+| `UpdateOrder(order_id, request)` | `MerchantUpdateOrder(request)` |
+| `RefundOrder(order_id, request)` | `MerchantCreateRefund(request)` |
+
+To migrate:
+
+1. Call `CreateMerchant` once per merchant, then `SetMerchantCredentials` with
+   the Connection ID and TaxCloud API key you currently pass to
+   `ZipTaxClient.api_key(...)`. Store the returned `merchant_id`.
+2. Drop `taxcloud_connection_id` and `taxcloud_api_key` from client init.
+3. Swap each call for its replacement above, passing `merchant_id`.
+
+`CalculateCart` is not deprecated. It uses the account-level
+`POST /calculate/cart` endpoint, which still runs but is no longer part of the
+published v6.0 API surface. For platform integrations serving multiple
+merchants, prefer `MerchantCalculateCart`.
+
 ## TaxCloud Order Management
+
+> **Deprecated as of 0.3.0.** These functions call the TaxCloud API directly,
+> which is no longer the documented integration path. See
+> [Migrating to the merchant layer](#migrating-to-the-merchant-layer).
 
 The SDK includes optional support for TaxCloud order management features. To use these features, you need both a ZipTax API key and TaxCloud credentials (Connection ID and API Key).
 
@@ -549,7 +877,13 @@ class V60Response:
     sourcing_rules: Optional[V60SourcingRules]     # Origin/Destination rules
     tax_summaries: Optional[List[V60TaxSummary]]   # Tax summaries with display rates
     address_detail: V60AddressDetail                # Address details
+    product_detail: Optional[V60ProductDetail]     # Product rate rules (with taxability_code)
 ```
+
+`address_detail.address` (a `V60AddressComponents`) is populated only when the
+request set `address_detail_extended=True`. `shipping.shipping_extended` (a
+`V60ShippingExtended`) is populated only when the request set
+`shipping_extended=True`.
 
 ### V60Metadata
 
@@ -592,12 +926,34 @@ class V60AccountMetrics:
 
 **Note:** Uses `extra="allow"` to accept any additional fields the API may return.
 
+### AccountMetrics
+
+Returned by `GetAccountUsage()`.
+
+```python
+class AccountMetrics:
+    core_request_count: int          # Core (tax lookup) requests consumed
+    core_request_limit: int          # Core request limit
+    core_usage_percent: float        # Core usage as a percentage of the limit
+    geo_enabled: bool                # Whether geocoding is entitled
+    geo_request_count: int           # Geocoding requests consumed
+    geo_request_limit: int           # Geocoding request limit
+    geo_usage_percent: float         # Geocoding usage as a percentage
+    merchant_request_count: int      # Merchant requests consumed
+    merchant_request_limit: int      # Merchant request limit
+    merchant_usage_percent: float    # Merchant usage as a percentage
+    is_active: bool                  # Whether the account is active
+    message: str                     # Informational message
+```
+
 ### ProductCodeSearchResponse
 
 ```python
 class ProductCodeSearchResponse:
     query: str                                          # The original search query
     results: List[ProductCodeSearchResult]              # Ranked results
+    next_cursor: Optional[str]                          # Cursor for the next page
+    schema_url: Optional[str]                           # JSON Schema URL ($schema)
 
 class ProductCodeSearchResult:
     tic_id: int             # Taxability Information Code (parsed from string)
@@ -616,14 +972,18 @@ class ProductCodeRecommendationResponse:
     predictions: List[ProductCodeRecommendation]        # AI recommendations
 
 class ProductCodeRecommendation:
-    status: str                    # "success" or "fail"
-    error: Optional[str]           # Error message when status is "fail"
-    tic_id: int                    # Recommended TIC (parsed from string)
-    label: str                     # TIC label
-    natural_label: str             # Natural language label
-    tic_description: str           # Full TIC description
-    product_description: str       # Original product description from query
+    status: str                              # "success" or "fail"
+    error: Optional[str]                     # Error message when status is "fail"
+    tic_id: Optional[int]                    # Recommended TIC
+    label: Optional[str]                     # TIC label
+    natural_label: Optional[str]             # Natural language label
+    tic_description: Optional[str]           # Full TIC description
+    product_description: Optional[str]       # Original product description from query
 ```
+
+**Note:** Only `status` is guaranteed. When `status` is `"fail"` the API returns
+`error` populated and every other field null, so always branch on `status`
+before reading `tic_id`.
 
 See the [models documentation](src/ziptax/models/responses.py) for complete model definitions.
 
@@ -700,14 +1060,56 @@ API endpoint functions accessible via `client.request`.
 - `GetSalesTaxByAddress(address, **kwargs)` - Get tax rates by address
 - `GetSalesTaxByGeoLocation(lat, lng, **kwargs)` - Get tax rates by coordinates
 - `GetRatesByPostalCode(postal_code, **kwargs)` - Get tax rates by US postal code
-- `GetAccountMetrics(**kwargs)` - Get account usage metrics
+- `GetAccountMetrics(**kwargs)` - Get account metrics in the simplified v6.0 format
+- `GetAccountUsage(**kwargs)` - Get usage across the core, geo, and merchant pools
 - `SearchProductCodes(query)` - Search for product codes (TICs) by description
 - `RecommendProductCode(query)` - Get an AI-powered TIC recommendation
+- `GetTicData()` - Retrieve the full TIC list, including the category hierarchy
+- `GetTicSearchSchema()` - Retrieve the JSON Schema for the TIC search response
 - `CalculateCart(request)` - Calculate sales tax for a shopping cart
+- `GetHealth()` - Check API availability and component health
+- `GetSystemMetadata()` - Retrieve build and host information
 
-#### TaxCloud API Methods (Optional)
+#### Merchant Methods
+
+All merchant endpoints authenticate with your Ziptax API key and take a
+`merchant_id`. No TaxCloud credentials are needed on the client.
+
+**Management** (Pro and Enterprise plans)
+
+- `CreateMerchant(request)` - Create a merchant
+- `UpdateMerchant(request)` - Update a merchant
+- `DeleteMerchant(merchant_id)` - Soft-delete a merchant
+- `GetMerchant(merchant_id)` - Retrieve a merchant
+- `ListMerchants()` - List every active merchant on the account
+- `SetMerchantCredentials(request)` - Store a merchant's TaxCloud credentials
+- `DeleteMerchantCredentials(merchant_id)` - Remove stored credentials
+
+**Transactions**
+
+- `MerchantCalculateCart(request)` - Calculate cart tax (both compliance models)
+- `MerchantCreateOrder(request)` - Record an order *(Enterprise)*
+- `MerchantCreateOrderFromCart(request)` - Capture a calculated cart as an order *(Enterprise)*
+- `MerchantGetOrder(request)` - Retrieve an order *(Enterprise)*
+- `MerchantUpdateOrder(request)` - Update an order's completed date *(Enterprise)*
+- `MerchantCreateRefund(request)` - Full or partial refund *(Enterprise)*
+
+**Exemption certificates** *(Enterprise)*
+
+- `CreateExemptionCertificate(request)` - Create a certificate
+- `GetExemptionCertificate(request)` - Retrieve a certificate
+- `ListExemptionCertificates(request)` - List certificates (paginated)
+- `DeleteExemptionCertificate(request)` - Delete a certificate
+
+> `MerchantCalculateCart` is the only transaction endpoint available to
+> self-managed merchants. The order, refund, and certificate endpoints return
+> 403 for them.
+
+#### TaxCloud API Methods (Optional, Deprecated)
 
 Requires `taxcloud_connection_id` and `taxcloud_api_key` in client initialization.
+Each of these emits a `DeprecationWarning`; see
+[Migrating to the merchant layer](#migrating-to-the-merchant-layer).
 
 - `CreateOrder(request, **kwargs)` - Create an order in TaxCloud
 - `CreateOrderFromCart(request)` - Create an order from a previously calculated cart

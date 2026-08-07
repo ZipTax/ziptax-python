@@ -1,4 +1,13 @@
-"""Example usage of TaxCloud order management features."""
+"""Example usage of TaxCloud order management features.
+
+DEPRECATED as of SDK 0.3.0. The functions shown here call the TaxCloud API
+directly, which is no longer the documented integration path, and each emits a
+DeprecationWarning. They continue to work.
+
+For new integrations see examples/merchant_compliance.py, which uses the
+merchant layer: one Ziptax API key, merchants addressed by merchantId, and
+per-merchant TaxCloud credentials stored server-side.
+"""
 
 from ziptax import ZipTaxClient
 from ziptax.models import (

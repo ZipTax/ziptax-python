@@ -59,18 +59,55 @@ def validate_coordinates(lat: str, lng: str) -> None:
 def validate_country_code(country_code: str) -> None:
     """Validate country code parameter.
 
+    Accepts USA, CAN, and the US territories (ASM, GUM, MNP, PRI, VIR).
+    CAN requires the Canadian rates entitlement on the account; territories
+    are looked up via the USA path and need no extra entitlement.
+
     Args:
         country_code: Country code to validate
 
     Raises:
         ZipTaxValidationError: If country code is invalid
     """
-    valid_codes = ["USA", "CAN"]
+    valid_codes = ["USA", "CAN", "PRI", "ASM", "GUM", "MNP", "VIR"]
 
     if country_code not in valid_codes:
         raise ZipTaxValidationError(
             f"Country code must be one of {valid_codes}, got: {country_code}"
         )
+
+
+def validate_adjustment(adjustment: str) -> None:
+    """Validate the sourcing adjustment parameter.
+
+    Args:
+        adjustment: Adjustment mode to validate
+
+    Raises:
+        ZipTaxValidationError: If adjustment is invalid
+    """
+    valid_adjustments = ["auto", "origin", "destination"]
+
+    if adjustment not in valid_adjustments:
+        raise ZipTaxValidationError(
+            f"Adjustment must be one of {valid_adjustments}, got: {adjustment}"
+        )
+
+
+def validate_merchant_id(merchant_id: str) -> None:
+    """Validate a merchant UUID parameter.
+
+    Args:
+        merchant_id: Merchant UUID to validate
+
+    Raises:
+        ZipTaxValidationError: If merchant_id is missing or not a string
+    """
+    if not isinstance(merchant_id, str):
+        raise ZipTaxValidationError("Merchant ID must be a string")
+
+    if not merchant_id or not merchant_id.strip():
+        raise ZipTaxValidationError("Merchant ID cannot be empty")
 
 
 def validate_historical_date(historical: str) -> None:

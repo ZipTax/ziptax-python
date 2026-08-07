@@ -7,6 +7,116 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0-beta] - 2026-08-07
+
+Brings the SDK up to the v6.0 API surface documented at https://docs.zip.tax.
+The headline addition is the **merchant layer**: 19 endpoints on
+`api.zip-tax.com` that let a platform manage merchants and their transactions
+using a single Ziptax API key, replacing per-merchant TaxCloud credentials.
+
+Everything here is additive. No existing function changed its signature,
+endpoint, or return type.
+
+### Added
+
+- **Merchant management** (Pro and Enterprise plans):
+  - `CreateMerchant(request)` -> `POST /merchant/create`
+  - `UpdateMerchant(request)` -> `POST /merchant/update`
+  - `DeleteMerchant(merchant_id)` -> `POST /merchant/delete`
+  - `GetMerchant(merchant_id)` -> `POST /merchant/get`
+  - `ListMerchants()` -> `GET /merchant/list`
+  - `SetMerchantCredentials(request)` -> `POST /merchant/credentials/set`
+  - `DeleteMerchantCredentials(merchant_id)` -> `POST /merchant/credentials/delete`
+- **Merchant transactions**:
+  - `MerchantCalculateCart(request)` -> `POST /merchant/cart/calculate`
+  - `MerchantCreateOrder(request)` -> `POST /merchant/order/create`
+  - `MerchantCreateOrderFromCart(request)` -> `POST /merchant/order/create-from-cart`
+  - `MerchantGetOrder(request)` -> `POST /merchant/order/get`
+  - `MerchantUpdateOrder(request)` -> `POST /merchant/order/update`
+  - `MerchantCreateRefund(request)` -> `POST /merchant/refund/create`
+- **Exemption certificates** (Enterprise):
+  - `CreateExemptionCertificate(request)` -> `POST /merchant/cert/create`
+  - `GetExemptionCertificate(request)` -> `POST /merchant/cert/get`
+  - `ListExemptionCertificates(request)` -> `POST /merchant/cert/list`
+  - `DeleteExemptionCertificate(request)` -> `POST /merchant/cert/delete`
+- **TIC data and system**:
+  - `GetTicData()` -> `GET /data/tic` (full TIC list with category hierarchy)
+  - `GetTicSearchSchema()` -> `GET /schemas/ticsearch`
+  - `GetAccountUsage()` -> `GET /account/metrics` (core, geo, and merchant pools)
+  - `GetHealth()` -> `GET /system/health`
+  - `GetSystemMetadata()` -> `GET /system/metadata`
+- **New v6.0 rate-lookup parameters** on `GetSalesTaxByAddress` and
+  `GetSalesTaxByGeoLocation`:
+  - `adjustment` ("auto", "origin", "destination")
+  - `address_detail_extended` - adds `address_detail.address` components
+  - `shipping_extended` - adds `shipping.shipping_extended`
+  - `sat_item_total` - Tennessee Single Article Tax
+  - `city` and `state` on the address lookup, for disambiguation
+  - `taxability_code` on the geolocation lookup
+- **New parameters on `GetRatesByPostalCode`**: `state`, `city`, `county`,
+  `historical`, and `sat_item_total`
+- **US territory country codes**: `country_code` now accepts `PRI`, `ASM`,
+  `GUM`, `MNP`, and `VIR` alongside `USA` and `CAN`
+- **New response models**: `V60ProductDetail`, `V60TaxabilityCode`,
+  `V60RateRule`, `V60AddressComponents`, `V60ShippingExtended`,
+  `V60SingleArticleTax`, plus the full merchant, certificate, TIC data, and
+  system model set in the new `src/ziptax/models/merchant.py` module
+- **Pagination fields on TIC search**: `ProductCodeSearchResponse.next_cursor`
+  and `.schema_url` (`$schema`)
+- **Validators**: `validate_adjustment` and `validate_merchant_id`
+- **90 new tests** across `tests/test_merchant.py` (57) and
+  `tests/test_functions.py` (33), covering both merchant compliance models,
+  request serialization, response parsing, and validation. Suite is 249 tests
+  at 98% coverage
+
+### Fixed
+
+- **`RecommendProductCode` no longer raises on a failed prediction.** The API
+  returns `status: "fail"` with `error` populated and every other field null.
+  All `ProductCodeRecommendation` fields except `status` are now `Optional`,
+  so a failed prediction parses instead of raising a `ValidationError`.
+  Branch on `status` before reading `tic_id`.
+
+### Deprecated
+
+- The five direct-to-TaxCloud functions now emit a `DeprecationWarning`. They
+  call `api.v3.taxcloud.com` directly, which is no longer the documented
+  integration path. They continue to work unchanged.
+
+  | Deprecated | Replacement |
+  |---|---|
+  | `CreateOrder` | `MerchantCreateOrder` |
+  | `CreateOrderFromCart` | `MerchantCreateOrderFromCart` |
+  | `GetOrder` | `MerchantGetOrder` |
+  | `UpdateOrder` | `MerchantUpdateOrder` |
+  | `RefundOrder` | `MerchantCreateRefund` |
+
+  See "Migrating to the Merchant Layer" in the README.
+
+### Notes
+
+- `CalculateCart` is **not** deprecated and is unchanged. It uses the
+  account-level `POST /calculate/cart` endpoint, which still runs but is no
+  longer part of the published v6.0 API surface. Platform integrations serving
+  multiple merchants should prefer `MerchantCalculateCart`.
+- `POST /merchant/credentials/get` exists in the API but is not published in
+  the documentation or OpenAPI spec, and returns stored TaxCloud credentials.
+  It is deliberately **not** exposed by the SDK.
+- The merchant proxy rejects request bodies containing `apiKey`,
+  `connectionId`, or `xApiKey` with a 400. The SDK never sends these on
+  merchant transaction calls; credentials go only to
+  `SetMerchantCredentials`, which is a management endpoint.
+- v6.0 postal-code-only lookups continue to return the legacy (v5.0-shaped)
+  flat response, so `GetRatesByPostalCode` still returns
+  `V60PostalCodeResponse`.
+
+### Changed
+
+- Version bumped from `0.2.6-beta` to `0.3.0-beta`
+- `GetAccountMetrics` docstring clarifies that it targets
+  `GET /account/v60/metrics`; the new `GetAccountUsage` covers
+  `GET /account/metrics`
+
 ## [0.2.4-beta] - 2026-03-11
 
 ### Added
