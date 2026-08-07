@@ -9,7 +9,7 @@
 project:
   name: "ziptax-sdk"
   language: "python"
-  version: "0.2.6-beta"
+  version: "0.3.0-beta"
   description: "Official Python SDK for the ZipTax API with optional TaxCloud order management support"
 
   # Repository information
@@ -42,8 +42,10 @@ api:
     # API specification source
     spec:
       type: "openapi"
-      version: "3.0.0"
-      source: "https://api.zip-tax.com/openapi.json"
+      version: "3.1.0"
+      source: "https://docs.zip.tax/openapi/api-reference.json"
+      documentation: "https://docs.zip.tax"
+      llms_index: "https://docs.zip.tax/v-6-0/llms.txt"
 
     # Authentication methods
     authentication:
@@ -78,6 +80,55 @@ api:
       - "TaxCloud features are OPTIONAL and only available when both Connection ID and API Key are provided during client initialization"
       - "Order management functions will return error if TaxCloud credentials not configured"
       - "Uses Header authentication with the X-API-KEY header for both APIs, but TaxCloud also requires the connectionId in the path for order endpoints"
+      - "DEPRECATED as of SDK 0.3.0: direct TaxCloud calls are no longer the documented integration path. Use the merchant layer on api.zip-tax.com instead (see the merchant section below). The direct functions still work and emit a DeprecationWarning."
+
+  # Merchant layer (ZipTax API) - the documented path for platform integrations
+  merchant:
+    name: "Ziptax Merchant Layer"
+    base_url: "https://api.zip-tax.com/"
+    documentation: "https://docs.zip.tax/guides/merchant-compliance-solutions/merchant-management"
+
+    authentication:
+      type: "api_key"
+      location: "header"
+      parameter_name: "X-API-Key"
+      required: true
+      notes: "Uses the caller's Ziptax API key. Merchants are addressed by merchantId; per-merchant TaxCloud credentials are stored server-side via /merchant/credentials/set."
+
+    compliance_models:
+      - name: "self-managed"
+        merchant_status: "external_compliance"
+        plan: "Pro and Enterprise"
+        calculation: "In-process Ziptax rate engine, no TaxCloud call"
+        persisted: false
+        discounts_supported: false
+        available_endpoints:
+          - "/merchant/cart/calculate"
+        notes: "Order, refund, and exemption certificate endpoints return 403."
+      - name: "taxcloud"
+        merchant_status: "taxcloud_invited | taxcloud_connected | taxcloud_disconnected"
+        plan: "Enterprise"
+        calculation: "Forwarded to TaxCloud using the merchant's stored credentials"
+        persisted: true
+        discounts_supported: true
+        available_endpoints: "all"
+
+    notes:
+      - "The proxy rejects request bodies containing the reserved keys apiKey, connectionId, or xApiKey (case-insensitive) with a 400. The SDK never sends these on transaction calls."
+      - "Routing keys (merchantId, orderId, certificateId) are consumed by the Ziptax layer and stripped before forwarding to TaxCloud."
+
+    # Endpoints present in the API but deliberately NOT exposed by the SDK
+    excluded_endpoints:
+      - path: "/merchant/credentials/get"
+        reason: "Not published in the documentation or OpenAPI spec; returns stored TaxCloud credentials."
+      - path: "/calculate/cart"
+        reason: "Still served, but removed from the published v6.0 surface. Retained in the SDK as CalculateCart for backward compatibility; MerchantCalculateCart is the documented replacement."
+      - path: "/request/v10 .. /request/v50"
+        reason: "Legacy versions, outside the v6.0 documented surface."
+      - path: "/request/v60/schema, /account/metadata, /metadata/response.json, /request/error"
+        reason: "Not part of the published v6.0 API reference."
+      - parameter: "tracerate=true"
+        reason: "Documented in the API source as an undocumented diagnostic field."
 
 # -----------------------------------------------------------------------------
 # SDK Configuration
@@ -707,6 +758,209 @@ resources:
             - "Too Many Requests"
           500:
             - "Internal server error"
+
+      # -------------------------------------------------------------------
+      # Merchant Layer (added in SDK 0.3.0)
+      # -------------------------------------------------------------------
+      # All take the caller's Ziptax X-API-KEY and address the merchant by
+      # merchantId. See api.merchant above for the compliance-model routing.
+
+      - name: "CreateMerchant"
+        http_method: "POST"
+        path: "/merchant/create"
+        operation_id: "create-merchant"
+        description: "Create a merchant under the authenticated account."
+        request_model: "CreateMerchantRequest"
+        response_model: "MerchantMutationResponse"
+        plan: "Pro and Enterprise"
+
+      - name: "UpdateMerchant"
+        http_method: "POST"
+        path: "/merchant/update"
+        operation_id: "update-merchant"
+        description: "Update an existing merchant. Caller must own the merchant."
+        request_model: "UpdateMerchantRequest"
+        response_model: "MerchantMutationResponse"
+        plan: "Pro and Enterprise"
+
+      - name: "DeleteMerchant"
+        http_method: "POST"
+        path: "/merchant/delete"
+        operation_id: "delete-merchant"
+        description: "Soft-delete a merchant by setting deleted_at to now."
+        request_body: '{"merchantId": "<uuid>"}'
+        response_model: "MerchantMutationResponse"
+        plan: "Pro and Enterprise"
+
+      - name: "GetMerchant"
+        http_method: "POST"
+        path: "/merchant/get"
+        operation_id: "get-merchant"
+        description: "Retrieve a single merchant by UUID. Soft-deleted merchants return 404."
+        request_body: '{"merchantId": "<uuid>"}'
+        response_model: "MerchantResponse"
+        plan: "Pro and Enterprise"
+
+      - name: "ListMerchants"
+        http_method: "GET"
+        path: "/merchant/list"
+        operation_id: "list-merchants"
+        description: "List every active merchant owned by the calling account."
+        response_model: "array of MerchantResponse"
+        notes: "Returns a bare JSON array, not an envelope."
+        plan: "Pro and Enterprise"
+
+      - name: "SetMerchantCredentials"
+        http_method: "POST"
+        path: "/merchant/credentials/set"
+        operation_id: "set-merchant-credentials"
+        description: "Store a merchant's TaxCloud credentials. Encrypted at rest with AES-256-GCM; fires an async webhook on success."
+        request_model: "SetMerchantCredentialsRequest"
+        response_model: "MerchantMutationResponse"
+        plan: "Enterprise"
+
+      - name: "DeleteMerchantCredentials"
+        http_method: "POST"
+        path: "/merchant/credentials/delete"
+        operation_id: "delete-merchant-credentials"
+        description: "Delete a merchant's stored TaxCloud credentials."
+        request_body: '{"merchantId": "<uuid>"}'
+        response_model: "MerchantMutationResponse"
+        plan: "Enterprise"
+
+      - name: "MerchantCalculateCart"
+        http_method: "POST"
+        path: "/merchant/cart/calculate"
+        operation_id: "merchant-cart-calculate"
+        description: "Calculate sales tax per line item for up to 100 carts. Serves both compliance models."
+        request_model: "MerchantCalculateCartRequest"
+        response_model: "MerchantCalculateCartResponse"
+        plan: "Pro and Enterprise"
+        notes:
+          - "The self-managed response omits connectionId, transactionDate, deliveredBySeller, and exemption. The SDK model marks these Optional so one model covers both shapes."
+          - "The only transaction endpoint available to self-managed merchants."
+
+      - name: "MerchantCreateOrder"
+        http_method: "POST"
+        path: "/merchant/order/create"
+        operation_id: "merchant-order-create"
+        description: "Record a merchant order directly."
+        request_model: "MerchantCreateOrderRequest"
+        response_model: "MerchantOrderResponse"
+        plan: "Enterprise"
+
+      - name: "MerchantCreateOrderFromCart"
+        http_method: "POST"
+        path: "/merchant/order/create-from-cart"
+        operation_id: "merchant-order-create-from-cart"
+        description: "Capture a previously calculated cart as an order."
+        request_model: "MerchantCreateOrderFromCartRequest"
+        response_model: "MerchantOrderResponse"
+        plan: "Enterprise"
+
+      - name: "MerchantGetOrder"
+        http_method: "POST"
+        path: "/merchant/order/get"
+        operation_id: "merchant-order-get"
+        description: "Retrieve a merchant order. Set expand='refunds' to include refunds."
+        request_model: "MerchantGetOrderRequest"
+        response_model: "MerchantOrderResponse"
+        plan: "Enterprise"
+
+      - name: "MerchantUpdateOrder"
+        http_method: "POST"
+        path: "/merchant/order/update"
+        operation_id: "merchant-order-update"
+        description: "Update a merchant order's completed date."
+        request_model: "MerchantUpdateOrderRequest"
+        response_model: "MerchantOrderResponse"
+        plan: "Enterprise"
+
+      - name: "MerchantCreateRefund"
+        http_method: "POST"
+        path: "/merchant/refund/create"
+        operation_id: "merchant-refund-create"
+        description: "Refund a merchant order. Omit items for a full refund."
+        request_model: "MerchantCreateRefundRequest"
+        response_model: "MerchantRefundResponse"
+        plan: "Enterprise"
+
+      - name: "CreateExemptionCertificate"
+        http_method: "POST"
+        path: "/merchant/cert/create"
+        operation_id: "merchant-cert-create"
+        description: "Create an exemption certificate for a customer."
+        request_model: "CreateExemptionCertificateRequest"
+        response_model: "ExemptionCertificateResponse"
+        plan: "Enterprise"
+
+      - name: "GetExemptionCertificate"
+        http_method: "POST"
+        path: "/merchant/cert/get"
+        operation_id: "merchant-cert-get"
+        description: "Retrieve an exemption certificate by ID."
+        request_model: "GetExemptionCertificateRequest"
+        response_model: "ExemptionCertificateResponse"
+        plan: "Enterprise"
+
+      - name: "ListExemptionCertificates"
+        http_method: "POST"
+        path: "/merchant/cert/list"
+        operation_id: "merchant-cert-list"
+        description: "List a merchant's exemption certificates, cursor-paginated."
+        request_model: "ListExemptionCertificatesRequest"
+        response_model: "ExemptionCertificateListResponse"
+        plan: "Enterprise"
+
+      - name: "DeleteExemptionCertificate"
+        http_method: "POST"
+        path: "/merchant/cert/delete"
+        operation_id: "merchant-cert-delete"
+        description: "Delete an exemption certificate."
+        request_model: "DeleteExemptionCertificateRequest"
+        response_model: "Dict[str, Any]"
+        notes: "Response body is an unspecified passthrough; the SDK returns it raw."
+        plan: "Enterprise"
+
+      # -------------------------------------------------------------------
+      # TIC Data and System (added in SDK 0.3.0)
+      # -------------------------------------------------------------------
+
+      - name: "GetTicData"
+        http_method: "GET"
+        path: "/data/tic"
+        operation_id: "get-tic-data"
+        description: "Retrieve the full Taxability Information Code list, including the category hierarchy."
+        response_model: "TicDataResponse"
+
+      - name: "GetTicSearchSchema"
+        http_method: "GET"
+        path: "/schemas/ticsearch"
+        operation_id: "get-tic-search-schema"
+        description: "Retrieve the JSON Schema for the TIC search response. Public, no authentication."
+        response_model: "Dict[str, Any]"
+
+      - name: "GetAccountUsage"
+        http_method: "GET"
+        path: "/account/metrics"
+        operation_id: "get-account-metrics"
+        description: "Account usage across the core, geo, and merchant request pools."
+        response_model: "AccountMetrics"
+        notes: "Distinct from GetAccountMetrics, which targets /account/v60/metrics and returns V60AccountMetrics."
+
+      - name: "GetHealth"
+        http_method: "GET"
+        path: "/system/health"
+        operation_id: "get-health"
+        description: "API availability and per-component health."
+        response_model: "HealthResponse"
+
+      - name: "GetSystemMetadata"
+        http_method: "GET"
+        path: "/system/metadata"
+        operation_id: "get-metadata"
+        description: "Build and host information for the serving instance."
+        response_model: "SystemMetadataResponse"
 
 # -----------------------------------------------------------------------------
 # Data Models

@@ -48,7 +48,8 @@ ziptax-python/
 │   ├── exceptions.py        # Custom exceptions
 │   ├── models/              # Pydantic data models
 │   │   ├── __init__.py
-│   │   └── responses.py     # API response models
+│   │   ├── responses.py     # Rate lookup, TIC search, cart, TaxCloud models
+│   │   └── merchant.py      # Merchant, certificate, TIC data, system models
 │   ├── resources/           # API endpoint functions
 │   │   ├── __init__.py
 │   │   └── functions.py     # ZipTax and TaxCloud functions
@@ -57,7 +58,8 @@ ziptax-python/
 │       ├── http.py          # HTTP client wrapper
 │       ├── retry.py         # Retry logic
 │       └── validation.py    # Input validation
-├── tests/                   # Test suite
+├── tests/                   # Test suite (see tests/test_merchant.py
+│                            #  for the merchant layer)
 ├── examples/                # Usage examples
 ├── docs/                    # Documentation
 │   └── spec.yaml           # OpenAPI-style specification
@@ -334,7 +336,8 @@ coverage report --fail-under=80
 ```
 tests/
 ├── test_client.py          # Client initialization and lifecycle
-├── test_functions.py       # API endpoint functions
+├── test_functions.py       # Rate lookups, TIC search, cart, TaxCloud
+├── test_merchant.py        # Merchant layer, TIC data, system endpoints
 ├── test_http.py           # HTTP client functionality
 ├── test_retry.py          # Retry logic
 └── conftest.py            # Shared fixtures
@@ -555,9 +558,39 @@ This file is used as a reference for code generation and documentation.
 **Authentication**: X-API-Key header
 
 **Endpoints**:
-- `GET /request/v60/` - Tax rate lookup by address or geolocation
-- `GET /account/v60/metrics` - Account usage metrics
-- `POST /calculate/cart` - Cart tax calculation with per-item rates
+- `GET /request/v60/` - Tax rate lookup by address, geolocation, or postal code
+- `GET /account/v60/metrics` - Account metrics, simplified v6.0 shape
+- `GET /account/metrics` - Account usage across core, geo, and merchant pools
+- `GET /data/tic` - Full TIC list with category hierarchy
+- `GET /schemas/ticsearch` - JSON Schema for the TIC search response
+- `POST /search/tic` - Product code search
+- `POST /search/tic/recommend` - AI-powered product code recommendation
+- `GET /system/health` - Health check
+- `GET /system/metadata` - Build and host info
+- `POST /calculate/cart` - Cart tax calculation (legacy; see note below)
+
+**Merchant endpoints** (all `POST` unless noted, all on `api.zip-tax.com`):
+- `/merchant/create`, `/merchant/update`, `/merchant/delete`, `/merchant/get`
+- `GET /merchant/list`
+- `/merchant/credentials/set`, `/merchant/credentials/delete`
+- `/merchant/cart/calculate`
+- `/merchant/order/create`, `/merchant/order/create-from-cart`,
+  `/merchant/order/get`, `/merchant/order/update`
+- `/merchant/refund/create`
+- `/merchant/cert/create`, `/merchant/cert/get`, `/merchant/cert/list`,
+  `/merchant/cert/delete`
+
+**Do not expose these** (present in the API, absent from the docs):
+- `POST /merchant/credentials/get` - returns stored TaxCloud credentials
+- `GET /request/v10` through `/v50` and their `/account/vN0/metrics` siblings
+- `GET /request/v60/schema`, `GET /account/metadata`,
+  `GET /metadata/response.json`, `GET /request/error`
+- The `tracerate=true` query parameter (undocumented diagnostic)
+
+The rule: anything documented at https://docs.zip.tax may be exposed as an SDK
+function. Anything present only in the API source must not be. When adding a
+function, confirm it appears in
+`https://docs.zip.tax/openapi/api-reference.json` first.
 
 **Response Format**: JSON with nested structure
 
@@ -573,7 +606,42 @@ This file is used as a reference for code generation and documentation.
 }
 ```
 
-### TaxCloud API
+### Merchant Layer (preferred path for transactions)
+
+**Base URL**: `https://api.zip-tax.com/`
+
+**Authentication**: the caller's Ziptax `X-API-Key`. Merchants are addressed by
+`merchantId` in the request body; per-merchant TaxCloud credentials are stored
+server-side via `/merchant/credentials/set`.
+
+Ziptax routes each call on the merchant's compliance model:
+
+| | Self-managed (`external_compliance`) | TaxCloud-connected |
+|---|---|---|
+| Calculation | In-process Ziptax rate engine | Forwarded to TaxCloud |
+| Persisted | No | Yes |
+| Discounts | Not supported | Supported |
+| Endpoints | `/merchant/cart/calculate` only | All |
+| Plan | Pro and Enterprise | Enterprise |
+
+Two constraints that shape the SDK code:
+
+1. **Reserved keys are rejected.** The proxy 400s on any request body
+   containing `apiKey`, `connectionId`, or `xApiKey` (case-insensitive). Never
+   put credentials in a transaction request body. `SetMerchantCredentials` is a
+   management endpoint, not a proxy endpoint, so it is the one exception.
+2. **Response shape varies by model.** `/merchant/cart/calculate` returns
+   `connectionId`, `transactionDate`, `deliveredBySeller`, and `exemption` only
+   on the TaxCloud path. `MerchantCalculateCartResponse` marks all four
+   `Optional` so a single model covers both.
+
+### TaxCloud API (Deprecated)
+
+Deprecated as of 0.3.0. `CreateOrder`, `GetOrder`, `UpdateOrder`,
+`RefundOrder`, and `CreateOrderFromCart` call TaxCloud directly and emit a
+`DeprecationWarning` via `_warn_taxcloud_direct()`. They still work; do not
+remove them without a major version bump. New transaction work goes through the
+merchant layer above.
 
 **Base URL**: `https://api.v3.taxcloud.com/`
 
@@ -765,7 +833,8 @@ The project uses GitHub Actions (when configured) to:
 ### Code Examples
 
 - `examples/basic_usage.py` - Basic ZipTax usage
-- `examples/taxcloud_orders.py` - TaxCloud order management
+- `examples/merchant_compliance.py` - Merchant management and transactions
+- `examples/taxcloud_orders.py` - TaxCloud order management (deprecated path)
 - `examples/async_usage.py` - Concurrent operations
 - `examples/error_handling.py` - Error handling patterns
 
@@ -786,6 +855,6 @@ For API-specific questions:
 
 ---
 
-**Last Updated**: 2025-02-19
-**SDK Version**: 0.2.6-beta
+**Last Updated**: 2026-08-07
+**SDK Version**: 0.3.0-beta
 **Maintained By**: ZipTax Team

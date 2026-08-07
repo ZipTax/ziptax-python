@@ -1,6 +1,7 @@
 """Validation utilities for the ZipTax SDK."""
 
 import re
+import uuid
 from typing import Dict
 
 from ..exceptions import ZipTaxValidationError
@@ -59,17 +60,71 @@ def validate_coordinates(lat: str, lng: str) -> None:
 def validate_country_code(country_code: str) -> None:
     """Validate country code parameter.
 
+    Accepts USA, CAN, and the US territories (ASM, GUM, MNP, PRI, VIR).
+    CAN requires the Canadian rates entitlement on the account; territories
+    are looked up via the USA path and need no extra entitlement.
+
     Args:
         country_code: Country code to validate
 
     Raises:
         ZipTaxValidationError: If country code is invalid
     """
-    valid_codes = ["USA", "CAN"]
+    valid_codes = ["USA", "CAN", "PRI", "ASM", "GUM", "MNP", "VIR"]
 
     if country_code not in valid_codes:
         raise ZipTaxValidationError(
             f"Country code must be one of {valid_codes}, got: {country_code}"
+        )
+
+
+def validate_adjustment(adjustment: str) -> None:
+    """Validate the sourcing adjustment parameter.
+
+    Args:
+        adjustment: Adjustment mode to validate
+
+    Raises:
+        ZipTaxValidationError: If adjustment is invalid
+    """
+    valid_adjustments = ["auto", "origin", "destination"]
+
+    if adjustment not in valid_adjustments:
+        raise ZipTaxValidationError(
+            f"Adjustment must be one of {valid_adjustments}, got: {adjustment}"
+        )
+
+
+def validate_merchant_id(merchant_id: str) -> None:
+    """Validate a merchant ID.
+
+    Merchant IDs are UUIDs, assigned by the API and returned as ``merchant_id``
+    on the ``CreateMerchant`` response. The format is checked client-side so an
+    obviously malformed ID fails fast with a clear message instead of coming
+    back as a 403 from the ownership check.
+
+    Ownership remains a server-side concern: a well-formed UUID that the
+    account does not own still returns 403, and a soft-deleted merchant
+    returns 404.
+
+    Args:
+        merchant_id: Merchant ID to validate
+
+    Raises:
+        ZipTaxValidationError: If merchant_id is empty, not a string, or not a
+            valid UUID
+    """
+    if not isinstance(merchant_id, str):
+        raise ZipTaxValidationError("Merchant ID must be a string")
+
+    if not merchant_id.strip():
+        raise ZipTaxValidationError("Merchant ID cannot be empty")
+
+    try:
+        uuid.UUID(merchant_id.strip())
+    except ValueError:
+        raise ZipTaxValidationError(
+            f"Merchant ID must be a valid UUID, got: {merchant_id!r}"
         )
 
 
