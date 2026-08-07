@@ -196,6 +196,9 @@ class Functions:
         if shipping_extended:
             params["shippingExtended"] = "true"
 
+        # snake_case is correct here: the API query parameter really is
+        # sat_item_total, unlike its camelCase siblings. Confirmed against
+        # GET /request/v60 in https://docs.zip.tax/openapi/api-reference.json.
         if sat_item_total is not None:
             params["sat_item_total"] = sat_item_total
 
@@ -282,6 +285,9 @@ class Functions:
         if shipping_extended:
             params["shippingExtended"] = "true"
 
+        # snake_case is correct here: the API query parameter really is
+        # sat_item_total, unlike its camelCase siblings. Confirmed against
+        # GET /request/v60 in https://docs.zip.tax/openapi/api-reference.json.
         if sat_item_total is not None:
             params["sat_item_total"] = sat_item_total
 
@@ -387,6 +393,9 @@ class Functions:
         if historical:
             params["historical"] = historical
 
+        # snake_case is correct here: the API query parameter really is
+        # sat_item_total, unlike its camelCase siblings. Confirmed against
+        # GET /request/v60 in https://docs.zip.tax/openapi/api-reference.json.
         if sat_item_total is not None:
             params["sat_item_total"] = sat_item_total
 

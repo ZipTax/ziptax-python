@@ -62,7 +62,11 @@ endpoint, or return type.
   `V60SingleArticleTax`, plus the full merchant, certificate, TIC data, and
   system model set in the new `src/ziptax/models/merchant.py` module
 - **Pagination fields on TIC search**: `ProductCodeSearchResponse.next_cursor`
-  and `.schema_url` (`$schema`)
+  and `.schema_url` (`$schema`). `results` also relaxed from required to
+  defaulting to `[]`, matching the published spec, which lists only `$schema`
+  and `query` as required. A response omitting `results` now parses to an
+  empty list rather than raising. The API sends `results: []` explicitly when
+  a query genuinely has no matches
 - **Validators**: `validate_adjustment` and `validate_merchant_id`
 - **90 new tests** across `tests/test_merchant.py` (57) and
   `tests/test_functions.py` (33), covering both merchant compliance models,
@@ -109,6 +113,12 @@ endpoint, or return type.
 - v6.0 postal-code-only lookups continue to return the legacy (v5.0-shaped)
   flat response, so `GetRatesByPostalCode` still returns
   `V60PostalCodeResponse`.
+- Two API fields are genuinely snake_case among camelCase siblings, and the
+  SDK matches them deliberately: the `merchant_type` body field on
+  `POST /merchant/create`, and the `sat_item_total` query parameter on
+  `GET /request/v60`. Both are verified against the published OpenAPI spec
+  and the API source, and are commented in the code so they are not
+  "corrected" to camelCase later.
 
 ### Changed
 

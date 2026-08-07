@@ -95,10 +95,16 @@ def validate_adjustment(adjustment: str) -> None:
 
 
 def validate_merchant_id(merchant_id: str) -> None:
-    """Validate a merchant UUID parameter.
+    """Check that a merchant ID is a non-empty string.
+
+    The API issues merchant IDs as UUIDs, but this deliberately does not
+    enforce UUID format: the server is the authority on which IDs are valid
+    and returns 403/404 for unknown or unowned merchants. Validating only
+    the obvious client-side mistake avoids rejecting an ID the API would
+    have accepted.
 
     Args:
-        merchant_id: Merchant UUID to validate
+        merchant_id: Merchant ID to validate
 
     Raises:
         ZipTaxValidationError: If merchant_id is missing or not a string

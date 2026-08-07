@@ -150,8 +150,9 @@ if response.address_detail.address:
     parts = response.address_detail.address
     print(f"{parts.house_number} {parts.street}, {parts.city} {parts.postal_code}")
 
-# Detailed shipping rule
-if response.shipping.shipping_extended:
+# Detailed shipping rule.
+# response.shipping is itself Optional - it is None for some regions.
+if response.shipping and response.shipping.shipping_extended:
     rule = response.shipping.shipping_extended
     print(f"{rule.state_code}: {rule.rule} - {rule.description}")
 ```

@@ -687,6 +687,11 @@ class ProductCodeSearchResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     query: str = Field(..., description="The original query sent in the POST request")
+    # Defaults to [] rather than being required: the published OpenAPI spec
+    # lists only $schema and query as required on this response, and the
+    # endpoint is a verbatim passthrough to TaxCloud. A body that omits
+    # results therefore parses to an empty list instead of raising. The API
+    # sends results: [] explicitly when a query genuinely has no matches.
     results: List["ProductCodeSearchResult"] = Field(
         default_factory=list,
         description="Array of matching product codes ranked and scored by relevance",

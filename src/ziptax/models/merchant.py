@@ -291,12 +291,19 @@ class CreateMerchantRequest(BaseModel):
             "instead. Ignored when merchant_type is 'self-managed'"
         ),
     )
+    # No alias: the API field really is snake_case here, unlike every sibling
+    # on this request. Confirmed against POST /merchant/create in
+    # https://docs.zip.tax/openapi/api-reference.json and against
+    # CreateMerchantRequest in the API source (controllers/merchant/models.go).
+    # Do not "fix" this to merchantType; the server would ignore it and
+    # silently fall back to the default 'taxcloud' compliance model.
     merchant_type: Optional[MerchantType] = Field(
         None,
         description=(
             "Compliance model. 'taxcloud' (the default) starts the TaxCloud "
             "invite process and requires Enterprise; 'self-managed' is active "
-            "immediately with no invite"
+            "immediately with no invite. Serialized as the snake_case API "
+            "field 'merchant_type'"
         ),
     )
     reference_id: Optional[str] = Field(
@@ -1375,8 +1382,9 @@ class SystemMetadataResponse(BaseModel):
 class AccountMetrics(BaseModel):
     """Account usage metrics across core, geo, and merchant request pools.
 
-    Returned by ``GetAccountMetrics``. For the simplified v6.0 shape, see
-    ``V60AccountMetrics`` returned by ``GetAccountMetricsV60``.
+    Returned by ``GetAccountUsage`` (``GET /account/metrics``). For the
+    simplified v6.0 shape, see ``V60AccountMetrics``, returned by
+    ``GetAccountMetrics`` (``GET /account/v60/metrics``).
     """
 
     model_config = ConfigDict(populate_by_name=True, extra="allow")
