@@ -107,13 +107,21 @@ def validate_merchant_id(merchant_id: str) -> None:
         merchant_id: Merchant ID to validate
 
     Raises:
-        ZipTaxValidationError: If merchant_id is missing or not a string
+        ZipTaxValidationError: If merchant_id is missing, not a string, or not a UUID
     """
     if not isinstance(merchant_id, str):
         raise ZipTaxValidationError("Merchant ID must be a string")
 
-    if not merchant_id or not merchant_id.strip():
+    merchant_id = merchant_id.strip()
+    if not merchant_id:
         raise ZipTaxValidationError("Merchant ID cannot be empty")
+
+    try:
+        import uuid
+
+        uuid.UUID(merchant_id)
+    except (ValueError, TypeError):
+        raise ZipTaxValidationError(f"Merchant ID must be a valid UUID, got: {merchant_id}")
 
 
 def validate_historical_date(historical: str) -> None:
