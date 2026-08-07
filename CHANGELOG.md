@@ -67,7 +67,10 @@ endpoint, or return type.
   and `query` as required. A response omitting `results` now parses to an
   empty list rather than raising. The API sends `results: []` explicitly when
   a query genuinely has no matches
-- **Validators**: `validate_adjustment` and `validate_merchant_id`
+- **Validators**: `validate_adjustment`, and `validate_merchant_id`, which
+  checks UUID format client-side so a malformed merchant ID fails fast with a
+  clear message rather than returning a 403 from the ownership check.
+  Ownership itself stays server-side
 - **90 new tests** across `tests/test_merchant.py` (57) and
   `tests/test_functions.py` (33), covering both merchant compliance models,
   request serialization, response parsing, and validation. Suite is 249 tests

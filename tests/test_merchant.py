@@ -431,6 +431,42 @@ class TestGetAndDeleteMerchant:
         with pytest.raises(ZipTaxValidationError, match="must be a string"):
             functions.DeleteMerchant(12345)
 
+    @pytest.mark.parametrize(
+        "bad_id",
+        [
+            "not-a-uuid",
+            "9f4c1e2a-7b3d-4c5e-8a91",  # truncated
+            "9f4c1e2a-7b3d-4c5e-8a91-2f6b0d4e7c13-extra",
+            "zzzzzzzz-7b3d-4c5e-8a91-2f6b0d4e7c13",  # non-hex
+        ],
+    )
+    def test_malformed_uuid_rejected(self, mock_http_client, mock_config, bad_id):
+        """A merchant ID that is not a UUID fails fast, before any request."""
+        functions = Functions(mock_http_client, mock_config)
+
+        with pytest.raises(ZipTaxValidationError, match="must be a valid UUID"):
+            functions.GetMerchant(bad_id)
+
+        mock_http_client.post.assert_not_called()
+
+    def test_surrounding_whitespace_tolerated(
+        self, mock_http_client, mock_config, merchant_record
+    ):
+        """A UUID padded with whitespace passes validation."""
+        mock_http_client.post.return_value = merchant_record
+        functions = Functions(mock_http_client, mock_config)
+
+        functions.GetMerchant(f"  {MERCHANT_ID}  ")
+
+    def test_uuid_without_hyphens_accepted(
+        self, mock_http_client, mock_config, merchant_record
+    ):
+        """uuid.UUID accepts the unhyphenated form, so the SDK does too."""
+        mock_http_client.post.return_value = merchant_record
+        functions = Functions(mock_http_client, mock_config)
+
+        functions.GetMerchant(MERCHANT_ID.replace("-", ""))
+
 
 class TestListMerchants:
     """Test cases for ListMerchants."""
